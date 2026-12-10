@@ -75,6 +75,7 @@ directly to refresh the cache without opening the window.
 | `media/` | The five original 120 FPS MP4s and the 30 FPS variants |
 | `rust-reference/asca-reader/` | Standalone Rust decoder, checksum verifier, and frame rasteriser |
 | `python/` | ASCA encoder and decoder library, inspection tools, and FFmpeg helper |
+| [`converter/`](converter/) | Location and publishing instructions for the standalone converter |
 | `docs/ASCA-FORMAT.md` | Byte-level format specification |
 | `archive/` | The original two-animation ZIP, preserved intact |
 | `references/` | Original visual reference screenshots |
