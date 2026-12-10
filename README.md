@@ -82,7 +82,6 @@ directly to refresh the cache without opening the window.
 | [`converter/`](converter/) | Location and publishing instructions for the standalone converter |
 | `docs/ASCA-FORMAT.md` | Byte-level format specification |
 | `archive/` | The original two-animation ZIP, preserved intact |
-| `references/` | Original visual reference screenshots |
 
 ```sh
 cargo run --locked --release --manifest-path rust-reference/asca-reader/Cargo.toml \
@@ -97,12 +96,3 @@ FFmpeg. The `NativeWriter` encoder in `python/engine/native.py` accepts glyph ID
 foreground and background RGB grids, and an optional glyph coverage atlas. See the
 format specification for the inputs and the embedded atlas needed by the wallpaper
 player. The MP4 files are rendered reference videos.
-
-## Private GitHub import
-
-To publish a separate private copy, use an authenticated GitHub CLI account from a
-checkout without an `origin` remote:
-
-```sh
-gh repo create my-asca-wallpaper --private --source=. --remote=origin --push
-```
