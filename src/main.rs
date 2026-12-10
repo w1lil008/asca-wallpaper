@@ -2,12 +2,13 @@
 mod asca;
 mod colors;
 mod gl;
+mod power;
 
 use asca_wallpaper::settings;
 use khronos_egl as egl;
-use std::{error::Error, ffi::OsString, thread, time::{Duration, Instant}};
+use std::{error::Error, ffi::OsString, io, os::fd::AsRawFd, ptr, time::{Duration, Instant}};
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, backend::WaylandError, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{wl_callback, wl_compositor, wl_region, wl_registry, wl_surface},
 };
@@ -118,37 +119,120 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let start = Instant::now();
+    let mut power = power::PowerMonitor::connect().ok();
+    let name = std::path::Path::new(&path).file_name().unwrap_or(&path).to_string_lossy();
+    let playing_status = format!("STATUS={name} at {fps} FPS cap");
+    let paused_status = format!("STATUS={name} paused (Power Saver, {fps} FPS cap)");
+    let mut start = Instant::now();
+    let mut paused_since = None;
+    let mut applied_size = None;
     let mut next_tick = 0u64; // output frames are numbered at `fps`
     while !state.closed {
-        // Sleep until half a period before the frame is due; the frame callback does the vsync alignment.
-        let due = Duration::from_secs_f64((next_tick as f64 - 0.5).max(0.0) / fps);
-        thread::sleep(due.saturating_sub(start.elapsed()));
-        let tick = next_tick.max((start.elapsed().as_secs_f64() * fps).round() as u64);
+        let paused = power.as_ref().is_some_and(|monitor| monitor.paused);
+        if paused != paused_since.is_some() {
+            if paused {
+                paused_since = Some(Instant::now());
+            } else if let Some(since) = paused_since.take() {
+                start += since.elapsed();
+            }
+            if managed && next_tick > 0 {
+                notify_service(if paused { &paused_status } else { &playing_status })?;
+            }
+        }
+
+        if next_tick > 0 && (paused || !state.frame_done) {
+            if paused && state.size != applied_size && let Some((width, height)) = state.size {
+                viewport.set_destination(width, height);
+                surface.commit();
+                applied_size = state.size;
+            }
+            // Hidden surfaces and Power Saver both wait for events without decoding new frames.
+            wait_for_events(&mut queue, &mut state, &mut power, None)?;
+            continue;
+        }
+        // Wake half a period before the frame is due. The frame callback aligns drawing to vsync.
+        let due = start + Duration::from_secs_f64((next_tick as f64 - 0.5).max(0.0) / fps);
+        if Instant::now() < due {
+            wait_for_events(&mut queue, &mut state, &mut power, Some(due))?;
+            continue;
+        }
+        let tick = if next_tick == 0 { 0 } else {
+            next_tick.max((start.elapsed().as_secs_f64() * fps).round() as u64)
+        };
         anim.seek((tick as f64 * anim.fps / fps) as usize % anim.frames)?;
         renderer.draw(&anim);
-        if let Some((width, height)) = state.size {
+        if state.size != applied_size && let Some((width, height)) = state.size {
             viewport.set_destination(width, height);
+            applied_size = state.size;
         }
         state.frame_done = false;
         surface.frame(&qh, ());
         lib.swap_buffers(display, target)?;
         if managed && next_tick == 0 {
-            let name = std::path::Path::new(&path).file_name().unwrap_or(&path).to_string_lossy();
-            notify_ready(&format!("READY=1\nSTATUS={name} at {fps} FPS cap"))?;
+            let status = if paused { &paused_status } else { &playing_status };
+            notify_service(&format!("READY=1\n{status}"))?;
         }
         next_tick = tick + 1;
         // Decode ahead so the next draw is not delayed past its vsync.
-        anim.seek((next_tick as f64 * anim.fps / fps) as usize % anim.frames)?;
-        // No callbacks arrive while the wallpaper is hidden, so this also pauses playback work.
-        while !state.frame_done && !state.closed {
-            queue.blocking_dispatch(&mut state)?;
+        if !paused {
+            anim.seek((next_tick as f64 * anim.fps / fps) as usize % anim.frames)?;
         }
     }
     Ok(())
 }
 
-fn notify_ready(message: &str) -> std::io::Result<()> {
+fn wait_for_events(
+    queue: &mut EventQueue<State>, state: &mut State, power: &mut Option<power::PowerMonitor>,
+    deadline: Option<Instant>,
+) -> Result<(), Box<dyn Error>> {
+    if queue.dispatch_pending(state)? != 0 { return Ok(()); }
+    let Some(read) = queue.prepare_read() else { return Ok(()); };
+    let mut wayland = libc::pollfd { fd: read.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    match queue.flush() {
+        Ok(()) => {}
+        Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => wayland.events |= libc::POLLOUT,
+        Err(error) => return Err(error.into()),
+    }
+    let mut bus = libc::pollfd { fd: -1, events: 0, revents: 0 };
+    if let Some(monitor) = power {
+        match monitor.poll_fd() {
+            Ok(fd) => bus = fd,
+            Err(_) => { *power = None; return Ok(()); }
+        }
+    }
+    let bus_timeout = power.as_ref().and_then(power::PowerMonitor::timeout);
+    let timeout = [deadline.map(|due| due.saturating_duration_since(Instant::now())), bus_timeout]
+        .into_iter().flatten().min().map(|duration| libc::timespec {
+            tv_sec: duration.as_secs() as libc::time_t,
+            tv_nsec: duration.subsec_nanos().into(),
+        });
+    let timeout_ptr = timeout.as_ref().map_or(ptr::null(), ptr::from_ref);
+    let mut fds = [wayland, bus];
+    let ready = unsafe { libc::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ptr, ptr::null()) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::Interrupted { Ok(()) } else { Err(error.into()) };
+    }
+    if fds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
+        match read.read() {
+            Ok(_) => {}
+            Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        drop(read);
+    }
+    queue.dispatch_pending(state)?;
+
+    if (fds[1].revents != 0 || ready == 0 && bus_timeout.is_some())
+        && power.as_mut().is_some_and(|monitor| monitor.dispatch().is_err())
+    {
+        *power = None;
+    }
+    Ok(())
+}
+
+fn notify_service(message: &str) -> std::io::Result<()> {
     use std::os::unix::net::{SocketAddr, UnixDatagram};
     use std::{os::linux::net::SocketAddrExt, os::unix::ffi::OsStrExt};
 

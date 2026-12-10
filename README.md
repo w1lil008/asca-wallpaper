@@ -6,8 +6,8 @@ playback at 30, 60, or 90 FPS.
 
 ## Build and run
 
-Use stable Rust, a C toolchain, `pkg-config`, and the Wayland and EGL development
-libraries. The controller also needs GTK 3 development libraries. Playback needs a
+Use stable Rust, a C toolchain, `pkg-config`, and the Wayland, EGL, and systemd
+development libraries. The controller also needs GTK 3 development libraries. Playback needs a
 Wayland compositor with layer shell and viewporter support, such as Niri, and an
 OpenGL ES 3 driver.
 
@@ -25,6 +25,10 @@ To render a single frame from your Wayland session:
 The buffer is the file's atlas size (2880x1800), mapped to the logical screen size, so it is
 pixel exact on a 2880x1800 panel at any scale. Other aspect ratios are stretched.
 Shows on one output, chosen by the compositor.
+
+When the system power profile is **Power Saver**, playback freezes on the current
+frame and resumes when you switch profiles. Launching in Power Saver shows the
+first frame. The player listens for profile changes on D-Bus.
 
 ## Desktop settings
 
