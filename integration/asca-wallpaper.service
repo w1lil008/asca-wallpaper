@@ -1,0 +1,12 @@
+[Unit]
+Description=ASCA animated wallpaper
+PartOf=graphical-session.target
+
+[Service]
+Type=notify
+ExecStart=%h/.local/bin/asca-wallpaper --managed
+ExecStartPost=-%h/.local/bin/asca-wallpaper --sync-colors
+TimeoutStartSec=6s
+
+[Install]
+WantedBy=graphical-session.target

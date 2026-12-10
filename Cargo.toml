@@ -1,0 +1,27 @@
+[package]
+name = "asca-wallpaper"
+version = "0.1.0"
+edition = "2024"
+default-run = "asca-wallpaper"
+
+[features]
+settings-ui = []
+
+[[bin]]
+name = "asca-wallpaper-settings"
+path = "src/bin/settings.rs"
+required-features = ["settings-ui"]
+
+[dependencies]
+glow = "0.18.0"
+khronos-egl = { version = "6.0.0", features = ["static"] }
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-egl = "0.32.11"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+zstd = "0.13"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

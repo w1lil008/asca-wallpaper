@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ASCII Wallpaper
+Comment=Choose an ASCII animation and frame rate
+Exec=asca-wallpaper-settings
+Icon=preferences-desktop-wallpaper
+StartupWMClass=asca-wallpaper-settings
+Categories=Settings;DesktopSettings;

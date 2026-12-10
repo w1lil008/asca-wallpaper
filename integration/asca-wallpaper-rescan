@@ -1,0 +1,39 @@
+#!/bin/sh
+# Prepare colour samples and Noctalia's dark/light palettes for new ASCA files.
+set -u
+
+case ${XDG_DATA_HOME:-} in
+    /*) library=$XDG_DATA_HOME/asca-wallpaper ;;
+    *) library=$HOME/.local/share/asca-wallpaper ;;
+esac
+test -d "$library" || exit 0
+
+# Lock the existing directory so concurrent launches share one scan.
+exec 9<"$library" || exit 1
+flock -n 9 || exit 0
+
+failed=0
+for animation in "$library"/*.[aA][sS][cC][aA]; do
+    test -f "$animation" || continue
+    if ! sample=$(asca-wallpaper --color-sample "$animation"); then
+        printf 'Could not sample %s\n' "$animation" >&2
+        failed=1
+        continue
+    fi
+
+    palette=${sample%.ppm}.json
+    test ! -f "$palette" || continue
+    if ! temporary=$(mktemp -- "$palette.XXXXXX"); then
+        failed=1
+        continue
+    fi
+    if noctalia theme "$sample" --scheme faithful --both -o "$temporary" &&
+        mv -fT -- "$temporary" "$palette"; then
+        continue
+    fi
+
+    rm -f -- "$temporary"
+    printf 'Could not generate a palette for %s\n' "$animation" >&2
+    failed=1
+done
+exit "$failed"
