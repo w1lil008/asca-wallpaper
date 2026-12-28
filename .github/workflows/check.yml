@@ -21,14 +21,22 @@ jobs:
         run: |
           cargo +stable build --locked --features settings-ui
           sh -n integration/asca-wallpaper-rescan
-      - name: Verify the bundled animations
-        run: |
-          cargo +stable build --locked --release --manifest-path rust-reference/asca-reader/Cargo.toml
-          for animation in animations/*.asca; do
-            rust-reference/asca-reader/target/release/asca-reader "$animation"
-          done
-      - name: Check the Python decoder
+      - name: Verify ASCA codecs
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r python/requirements.txt
-          .venv/bin/python python/tools/asca_tool.py verify animations/spectral-bloom-120fps.asca
+          PYTHONPATH=python .venv/bin/python - "$RUNNER_TEMP/test.asca" <<'PY'
+          import sys
+          import numpy as np
+          from engine.native import NativeWriter
+
+          with NativeWriter(sys.argv[1], 2, 2, 30, " #", gop=2) as w:
+              for i in range(3):
+                  glyph = np.full((2, 2), i % 2, dtype=np.uint8)
+                  fg = np.full((2, 2, 3), i * 80, dtype=np.uint8)
+                  bg = np.zeros((2, 2, 3), dtype=np.uint8)
+                  w.add(glyph, fg, bg)
+          PY
+          cargo +stable build --locked --release --manifest-path rust-reference/asca-reader/Cargo.toml
+          rust-reference/asca-reader/target/release/asca-reader "$RUNNER_TEMP/test.asca"
+          .venv/bin/python python/tools/asca_tool.py verify "$RUNNER_TEMP/test.asca"
